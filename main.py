@@ -4,6 +4,7 @@ import random  # ランダムデータ作成のためのライブラリ
 import secrets
 import time
 import unicodedata
+from urllib.parse import unquote_to_bytes
 from flask import Flask, Response, request, render_template
 
 app = Flask(__name__)
@@ -50,6 +51,11 @@ INVISIBLE_FILLER_CHARS = frozenset({
     "\uffa0",  # HALFWIDTH HANGUL FILLER
 })
 REPLACEMENT_CHARACTER = "\ufffd"
+NONCHARACTER_RANGE_START = 0xFDD0
+NONCHARACTER_RANGE_END = 0xFDEF
+PLANE_LOW_MASK = 0xFFFF
+PLANE_NONCHARACTER_FFFE = 0xFFFE
+PLANE_NONCHARACTER_FFFF = 0xFFFF
 
 # 高速連打（二重送信）の冪等化キャッシュ用定数
 SUBMISSION_TOKEN_HEX_BYTES = 16
@@ -62,6 +68,10 @@ URANAI_RESULTS_TABLE = (5, 1, 3, 2, 4)
 URANAI_MAX_RANK = 5
 INVALID_INPUT_RANK = 1
 INVALID_INPUT_MESSAGE = "入力不備で占えませんでした"
+EMPTY_DISPLAY_LABEL = "未入力"
+INVALID_NAME_DISPLAY_LABEL = "不正な文字入力"
+INVALID_DATE_DISPLAY_LABEL = "不正な日付形式"
+MAX_URANAI_NAME_LENGTH = 50
 ISO_DATE_LENGTH = 10
 PERCENT_MULTIPLIER = 100
 
@@ -82,13 +92,49 @@ URANAI_MESSAGES_BY_RANK = {
 }
 
 
+def is_noncharacter_codepoint(char: str) -> bool:
+    """Unicode仕様でテキスト交換用に割り当てられていない非文字コードポイントを判定する。"""
+    codepoint = ord(char)
+    if NONCHARACTER_RANGE_START <= codepoint <= NONCHARACTER_RANGE_END:
+        return True
+    return (codepoint & PLANE_LOW_MASK) in (PLANE_NONCHARACTER_FFFE, PLANE_NONCHARACTER_FFFF)
+
+
+def has_corrupted_or_out_of_utf8_char(text: str) -> bool:
+    """UTF-8デコード失敗の置換文字(U+FFFD)・単独サロゲート(Cs)・非文字・私用/未割当領域を含むか判定する。"""
+    for char in text:
+        if char == REPLACEMENT_CHARACTER or is_noncharacter_codepoint(char):
+            return True
+        if unicodedata.category(char) in ("Cs", "Co", "Cn"):
+            return True
+    return False
+
+
 def is_disallowed_invisible_or_invalid_char(char: str) -> bool:
-    """制御文字・フォーマット制御文字・サロゲート・置換文字・不可視フィラーを判定する。"""
-    if char in INVISIBLE_FILLER_CHARS or char == REPLACEMENT_CHARACTER:
+    """制御文字・フォーマット制御文字・サロゲート・置換文字・非文字・不可視フィラーを判定する。"""
+    if char in INVISIBLE_FILLER_CHARS or char == REPLACEMENT_CHARACTER or is_noncharacter_codepoint(char):
         return True
     category = unicodedata.category(char)
     # Cc:制御, Cf:書式制御(双方向制御やゼロ幅), Cs:サロゲート, Co:私用領域, Cn:未割当
     return category in ("Cc", "Cf", "Cs", "Co", "Cn")
+
+
+def request_body_has_invalid_utf8(raw_body: bytes) -> bool:
+    """POSTされた生バイト列またはパーセントエンコード値にUTF-8範囲外のバイト列が含まれるか検査する。"""
+    if not raw_body:
+        return False
+    try:
+        decoded_body = raw_body.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return True
+    # Shift_JIS等が %82%A0 のようにASCIIパーセントエンコードで送られたケースも検査する
+    plus_normalized_bytes = decoded_body.replace("+", " ").encode("utf-8")
+    unquoted_bytes = unquote_to_bytes(plus_normalized_bytes)
+    try:
+        unquoted_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return True
+    return False
 
 
 def strip_leading_combining_marks(text: str) -> str:
@@ -143,21 +189,61 @@ def parse_birthday_to_int(birthday_raw: str | None) -> int | None:
     return int(birth_date.strftime("%Y%m%d"))
 
 
+def clean_uranai_name(name_raw: str | None) -> tuple[bool, str]:
+    """占いの名前入力を検証・クリーニングし、(有効フラグ, 画面表示用文字列) を返す。"""
+    if not name_raw:
+        return False, EMPTY_DISPLAY_LABEL
+    if has_corrupted_or_out_of_utf8_char(name_raw):
+        return False, INVALID_NAME_DISPLAY_LABEL
+
+    visible_chars = [
+        ch for ch in name_raw
+        if not is_disallowed_invisible_or_invalid_char(ch)
+    ]
+    cleaned = strip_leading_combining_marks("".join(visible_chars).strip())
+    if not cleaned:
+        return False, EMPTY_DISPLAY_LABEL
+    return True, cleaned[:MAX_URANAI_NAME_LENGTH]
+
+
+def format_birthday_display_on_invalid(birthday_raw: str | None) -> str:
+    """入力不備時に未検証の birthday 生文字列（スクリプト断片等）を反射表示しないよう固定ラベルへ変換する。"""
+    if not birthday_raw:
+        return EMPTY_DISPLAY_LABEL
+    visible_chars = [
+        ch for ch in birthday_raw
+        if not is_disallowed_invisible_or_invalid_char(ch)
+    ]
+    if not "".join(visible_chars).strip():
+        return EMPTY_DISPLAY_LABEL
+    return INVALID_DATE_DISPLAY_LABEL
+
+
 def evaluate_uranai(
     name_raw: str | None,
     birthday_raw: str | None,
     today_int: int | None = None,
+    has_invalid_utf8_bytes: bool = False,
 ) -> dict:
     """入力された名前と生年月日から5段階の占い結果とメッセージを含む辞書を返す。"""
-    cleaned_name = (name_raw or "").strip()
-    birth_int = parse_birthday_to_int(birthday_raw)
+    if has_invalid_utf8_bytes:
+        is_name_valid, safe_name_display = False, INVALID_NAME_DISPLAY_LABEL
+    else:
+        is_name_valid, safe_name_display = clean_uranai_name(name_raw)
 
-    if not cleaned_name or birth_int is None:
+    birth_int = None if has_invalid_utf8_bytes else parse_birthday_to_int(birthday_raw)
+
+    if not is_name_valid or birth_int is None:
         meter_percent = (INVALID_INPUT_RANK * PERCENT_MULTIPLIER) // URANAI_MAX_RANK
+        safe_birthday_display = (
+            birthday_raw.strip()
+            if birth_int is not None and birthday_raw is not None
+            else format_birthday_display_on_invalid(birthday_raw)
+        )
         return {
             "is_valid": False,
-            "name": cleaned_name or "未入力",
-            "birthday": (birthday_raw or "").strip() or "未入力",
+            "name": safe_name_display,
+            "birthday": safe_birthday_display,
             "rank": INVALID_INPUT_RANK,
             "rank_label": "判定不可（レベル 1 / 5）",
             "message": INVALID_INPUT_MESSAGE,
@@ -168,13 +254,13 @@ def evaluate_uranai(
         today_int = int(datetime.now().strftime("%Y%m%d"))
 
     diff = abs(today_int - birth_int)
-    table_index = (diff * len(cleaned_name)) % len(URANAI_RESULTS_TABLE)
+    table_index = (diff * len(safe_name_display)) % len(URANAI_RESULTS_TABLE)
     rank = URANAI_RESULTS_TABLE[table_index]
     meter_percent = (rank * PERCENT_MULTIPLIER) // URANAI_MAX_RANK
 
     return {
         "is_valid": True,
-        "name": cleaned_name,
+        "name": safe_name_display,
         "birthday": birthday_raw.strip(),
         "rank": rank,
         "rank_label": URANAI_LABELS_BY_RANK[rank],
@@ -329,9 +415,16 @@ def uranai():
 # 5. 占いデータ送信先と占い結果表示画面
 @app.route('/uranai/play', methods=["POST"])
 def uranai_play():
-    name_raw = request.form.get("name")
-    birthday_raw = request.form.get("birthday")
-    cache_key = build_submission_cache_key("uranai_play", (name_raw, birthday_raw))
+    raw_body = request.get_data(cache=True)
+    has_invalid_utf8 = request_body_has_invalid_utf8(raw_body)
+    name_raw = None if has_invalid_utf8 else request.form.get("name")
+    birthday_raw = None if has_invalid_utf8 else request.form.get("birthday")
+
+    cache_key = (
+        None
+        if has_invalid_utf8
+        else build_submission_cache_key("uranai_play", (name_raw, birthday_raw))
+    )
     cached_result = get_cached_rapid_submission(cache_key)
     if cached_result is not None:
         return render_template('uranai_play.html', **cached_result)
@@ -339,6 +432,7 @@ def uranai_play():
     result = evaluate_uranai(
         name_raw=name_raw,
         birthday_raw=birthday_raw,
+        has_invalid_utf8_bytes=has_invalid_utf8,
     )
     store_rapid_submission(cache_key, result)
     return render_template('uranai_play.html', **result)
