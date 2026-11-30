@@ -45,6 +45,9 @@
     <h2>{{ result_message }}</h2>
     {% endif %}
     <button type="button" onclick="window.history.back(); return false;">戻る</button>
+    <noscript>
+      <p class="noscript_notice">JavaScriptが無効なため上の「戻る」ボタンは動作しません。<a href="/janken">じゃんけん入力画面へ戻る</a></p>
+    </noscript>
   </main>
 </body>
 </html>

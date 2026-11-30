@@ -104,6 +104,19 @@ class UranaiAppTestCase(unittest.TestCase):
         self.assertIn(".rank_theme_5", css_text)
         css_res.close()
 
+    def test_uranai_noscript_messages(self):
+        """占い入力画面・結果画面の双方に JS 無効時の noscript 案内が含まれることを確認する。"""
+        form_html = self.client.get("/uranai").get_data(as_text=True)
+        self.assertIn("<noscript>", form_html)
+        self.assertIn("JavaScriptが無効になっています。", form_html)
+
+        play_html = self.client.post(
+            "/uranai/play",
+            data={"name": "愛工太郎", "birthday": "2005-04-01"},
+        ).get_data(as_text=True)
+        self.assertIn("<noscript>", play_html)
+        self.assertIn("JavaScriptが無効になっています。", play_html)
+
 
 if __name__ == "__main__":
     unittest.main()
