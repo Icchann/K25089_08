@@ -12,6 +12,7 @@ class JankenAppTestCase(unittest.TestCase):
 
     def setUp(self):
         main.app.config["TESTING"] = True
+        main._recent_submissions.clear()
         self.client = main.app.test_client()
 
     def test_index_and_janken_form_pages(self):
@@ -109,6 +110,74 @@ class JankenAppTestCase(unittest.TestCase):
         self.assertIn("<noscript>", play_html)
         self.assertIn("JavaScriptが無効なため上の「戻る」ボタンは動作しません。", play_html)
         self.assertIn('<a href="/janken">じゃんけん入力画面へ戻る</a>', play_html)
+
+    def test_rapid_click_guard_assets_and_idempotent_submission(self):
+        """外部JSによる連打ガード配信と、同一トークン短時間連打時にCPUの手が引き直されないことを確認する。"""
+        form_html = self.client.get("/janken").get_data(as_text=True)
+        self.assertIn("form_guard.js", form_html)
+        self.assertIn('name="submission_token"', form_html)
+
+        js_res = self.client.get("/static/form_guard.js")
+        self.assertEqual(js_res.status_code, 200)
+        js_text = js_res.get_data(as_text=True)
+        self.assertIn("attachFormSubmitGuard", js_text)
+        self.assertIn("history_back_btn", js_text)
+        js_res.close()
+
+        # 初回が勝ち(cpu=scissor)、2回目に乱数が呼ばれた場合は負け(cpu=paper)になるよう設定する
+        with patch("main.random.choice", side_effect=["scissor", "paper"]) as mocked_choice:
+            first_html = self.client.post(
+                "/janken/play",
+                data={"name": "太郎", "hand": "rock", "submission_token": "token-rapid-1"},
+            ).get_data(as_text=True)
+            second_html = self.client.post(
+                "/janken/play",
+                data={"name": "太郎", "hand": "rock", "submission_token": "token-rapid-1"},
+            ).get_data(as_text=True)
+
+            self.assertEqual(mocked_choice.call_count, 1)
+            self.assertIn("太郎の勝ち", first_html)
+            self.assertIn("太郎の勝ち", second_html)
+            self.assertIn('id="history_back_btn"', first_html)
+            self.assertNotIn("onclick=", first_html)
+
+            # 別トークン（通常の再プレイ）では新しく抽選されることを確認する
+            third_html = self.client.post(
+                "/janken/play",
+                data={"name": "太郎", "hand": "rock", "submission_token": "token-rapid-2"},
+            ).get_data(as_text=True)
+            self.assertEqual(mocked_choice.call_count, 2)
+            self.assertIn("太郎の負け", third_html)
+
+    def test_rapid_submission_cache_expires_after_window(self):
+        """連打判定ウィンドウ経過後は同一トークンでも新規抽選されることを確認する。"""
+        base_monotonic_seconds = 100.0
+        within_window_offset_seconds = 0.5
+        after_window_margin_seconds = 0.5
+        expired_monotonic_seconds = (
+            base_monotonic_seconds
+            + main.RAPID_SUBMIT_WINDOW_SECONDS
+            + after_window_margin_seconds
+        )
+        cache_key = ("janken_play", "token-expire", ("太郎", "rock", False))
+        main.store_rapid_submission(
+            cache_key,
+            {"result_message": "太郎の勝ち"},
+            now_monotonic=base_monotonic_seconds,
+        )
+
+        self.assertIsNotNone(
+            main.get_cached_rapid_submission(
+                cache_key,
+                now_monotonic=base_monotonic_seconds + within_window_offset_seconds,
+            )
+        )
+        self.assertIsNone(
+            main.get_cached_rapid_submission(
+                cache_key,
+                now_monotonic=expired_monotonic_seconds,
+            )
+        )
 
 
 if __name__ == "__main__":

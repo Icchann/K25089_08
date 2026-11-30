@@ -71,6 +71,12 @@ button {
   width: 100%;
 }
 
+/* 連打抑止で無効化されたボタンが処理中であることを視覚的に示す */
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 main {
   position: relative;
   overflow: hidden;
