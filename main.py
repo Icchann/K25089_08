@@ -3,7 +3,8 @@ from datetime import datetime
 import random  # ランダムデータ作成のためのライブラリ
 import secrets
 import time
-from flask import Flask, request, render_template
+import unicodedata
+from flask import Flask, Response, request, render_template
 
 app = Flask(__name__)
 
@@ -14,7 +15,41 @@ LOSING_CPU_HAND_BY_PLAYER_HAND = {
     "scissor": "paper",
     "paper": "rock",
 }
+DEFAULT_JANKEN_NAME = "名無しさん"
+MAX_JANKEN_NAME_LENGTH = 50
 DEFAULT_PORT = 8888
+
+# インラインスクリプト実行やクリックジャッキング等をブラウザ側でも遮断するセキュリティヘッダ定数
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+# 画面上は空白に見えるが str.strip() では除去されない不可視フィラー・ゼロ幅文字群
+INVISIBLE_FILLER_CHARS = frozenset({
+    "\u00ad",  # SOFT HYPHEN
+    "\u034f",  # COMBINING GRAPHEME JOINER
+    "\u061c",  # ARABIC LETTER MARK
+    "\u115f",  # HANGUL CHOSEONG FILLER
+    "\u1160",  # HANGUL JUNGSEONG FILLER
+    "\u17b4",  # KHMER VOWEL INHERENT AQ
+    "\u17b5",  # KHMER VOWEL INHERENT AA
+    "\u180e",  # MONGOLIAN VOWEL SEPARATOR
+    "\u200b",  # ZERO WIDTH SPACE
+    "\u200c",  # ZERO WIDTH NON-JOINER
+    "\u200d",  # ZERO WIDTH JOINER
+    "\u2060",  # WORD JOINER
+    "\u2800",  # BRAILLE PATTERN BLANK
+    "\u3164",  # HANGUL FILLER
+    "\ufeff",  # ZERO WIDTH NO-BREAK SPACE (BOM)
+    "\uffa0",  # HALFWIDTH HANGUL FILLER
+})
+REPLACEMENT_CHARACTER = "\ufffd"
 
 # 高速連打（二重送信）の冪等化キャッシュ用定数
 SUBMISSION_TOKEN_HEX_BYTES = 16
@@ -45,6 +80,53 @@ URANAI_MESSAGES_BY_RANK = {
     2: "少し注意が必要な日です。焦らず確認を丁寧に行い、忘れ物や連絡ミスに気をつけましょう。",
     1: "今日は無理をせずエネルギーを蓄える日です。早めに休息をとり、心身をリフレッシュしましょう。",
 }
+
+
+def is_disallowed_invisible_or_invalid_char(char: str) -> bool:
+    """制御文字・フォーマット制御文字・サロゲート・置換文字・不可視フィラーを判定する。"""
+    if char in INVISIBLE_FILLER_CHARS or char == REPLACEMENT_CHARACTER:
+        return True
+    category = unicodedata.category(char)
+    # Cc:制御, Cf:書式制御(双方向制御やゼロ幅), Cs:サロゲート, Co:私用領域, Cn:未割当
+    return category in ("Cc", "Cf", "Cs", "Co", "Cn")
+
+
+def strip_leading_combining_marks(text: str) -> str:
+    """基底文字を持たない先頭の結合マーク群を取り除く。"""
+    for index, char in enumerate(text):
+        if not unicodedata.category(char).startswith("M") and not char.isspace():
+            return text[index:]
+    return ""
+
+
+def normalize_janken_name(name_raw: str | None) -> str:
+    """じゃんけんの表示名を正規化する。可視文字があれば原則そのまま残し、空になる場合のみ『名無しさん』へ縮退する。"""
+    if not name_raw:
+        return DEFAULT_JANKEN_NAME
+    visible_chars = [
+        ch for ch in name_raw
+        if not is_disallowed_invisible_or_invalid_char(ch)
+    ]
+    cleaned = strip_leading_combining_marks("".join(visible_chars).strip())
+    if not cleaned:
+        return DEFAULT_JANKEN_NAME
+    return cleaned[:MAX_JANKEN_NAME_LENGTH]
+
+
+def normalize_janken_hand(hand_raw: str | None) -> str | None:
+    """じゃんけんの手をホワイトリストで検証し、改ざん値や未選択は None に統一する。"""
+    if hand_raw in JANKEN_HANDS:
+        return hand_raw
+    return None
+
+
+@app.after_request
+def apply_security_headers(response: Response) -> Response:
+    """XSSやクリックジャッキング等を多層防御するため全レスポンスにセキュリティヘッダを付与する。"""
+    response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    return response
 
 
 def parse_birthday_to_int(birthday_raw: str | None) -> int | None:
@@ -172,14 +254,12 @@ def janken():
 def janken_play():
 
     # <input type="text" id="your_name" name="name">
-    name = (request.form.get("name") or "").strip()
-    if not name:
-        name = "名無しさん"
+    name = normalize_janken_name(request.form.get("name"))
 
     # <input type="radio" id="hand_rock" value="rock" name="hand">
     # <input type="radio" id="hand_scissor" value="scissor" name="hand">
     # <input type="radio" id="hand_paper" value="paper" name="hand">
-    hand = request.form.get("hand", None)
+    hand = normalize_janken_hand(request.form.get("hand", None))
 
     # <input type="checkbox" id="is_settai" name="is_settai" value="on">
     is_settai = bool(request.form.get("is_settai"))

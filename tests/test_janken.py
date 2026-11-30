@@ -179,6 +179,43 @@ class JankenAppTestCase(unittest.TestCase):
             )
         )
 
+    def test_janken_xss_payload_is_escaped_and_name_preserved(self):
+        """名前にスクリプト断片が含まれても実行不能にエスケープされた上で文字列としてそのまま表示されることを確認する。"""
+        xss_name = '<script>alert("xss")</script>'
+        with patch("main.random.choice", return_value="scissor"):
+            res = self.client.post("/janken/play", data={"name": xss_name, "hand": "rock"})
+
+        self.assertEqual(res.status_code, 200)
+        html = res.get_data(as_text=True)
+        self.assertNotIn("<script>alert", html)
+        self.assertIn("&lt;script&gt;alert(&#34;xss&#34;)&lt;/script&gt;の勝ち", html)
+
+        csp_header = res.headers.get("Content-Security-Policy", "")
+        self.assertIn("script-src 'self'", csp_header)
+        self.assertEqual(res.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(res.headers.get("X-Frame-Options"), "DENY")
+
+    def test_janken_tampered_hand_and_invisible_only_name(self):
+        """hand パラメータ改ざん時に後出し扱いへ正規化され、不可視文字のみの名前は『名無しさん』になることを確認する。"""
+        tampered_res = self.client.post(
+            "/janken/play",
+            data={"name": "\u200b\u200d\u3164", "hand": "<img src=x onerror=alert(1)>"},
+        )
+        self.assertEqual(tampered_res.status_code, 200)
+        tampered_html = tampered_res.get_data(as_text=True)
+        self.assertIn("名無しさん", tampered_html)
+        self.assertIn("後出しはダメです。", tampered_html)
+        self.assertIn("mark_batsu.png", tampered_html)
+        self.assertNotIn("onerror", tampered_html)
+
+        # 可視文字と不可視文字が混在する場合は不可視文字のみ除去して名前を残す
+        mixed_res = self.client.post(
+            "/janken/play",
+            data={"name": "<太郎>\u200b", "hand": "rock", "is_settai": "on"},
+        )
+        mixed_html = mixed_res.get_data(as_text=True)
+        self.assertIn("&lt;太郎&gt;の勝ち", mixed_html)
+
 
 if __name__ == "__main__":
     unittest.main()
