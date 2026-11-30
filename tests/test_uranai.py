@@ -136,6 +136,95 @@ class UranaiAppTestCase(unittest.TestCase):
             self.assertEqual(wrapped_eval.call_count, 1)
             self.assertEqual(first_html, second_html)
 
+    def test_uranai_invisible_characters_only_are_rejected(self):
+        """ゼロ幅文字・BOM・制御文字・不可視フィラー・孤立結合文字のみの名前は未入力扱いで結果1になることを確認する。"""
+        invisible_names = [
+            "\u200b",          # ゼロ幅スペース
+            "\u200c\u200d",    # ZWNJ + ZWJ
+            "\ufeff",          # BOM
+            "\u3164\uffa0",    # ハングルフィラー
+            "\u2800",          # 点字空白
+            "\x00\x07\x1f",    # C0制御文字
+            "\u202e",          # 双方向制御文字 (RLO)
+            "\u0301\u3099",    # 基底文字のない結合文字のみ
+        ]
+        for invisible_name in invisible_names:
+            with self.subTest(invisible_name=repr(invisible_name)):
+                result = main.evaluate_uranai(
+                    name_raw=invisible_name,
+                    birthday_raw="2005-04-01",
+                    today_int=20261116,
+                )
+                self.assertFalse(result["is_valid"])
+                self.assertEqual(result["rank"], 1)
+                self.assertEqual(result["message"], "入力不備で占えませんでした")
+                self.assertEqual(result["name"], "未入力")
+
+    def test_uranai_out_of_utf8_bytes_and_surrogates_are_handled_safely(self):
+        """UTF-8範囲外の生バイト列・パーセントエンコード非UTF-8・単独サロゲート・非文字で500エラーにならず結果1になることを確認する。"""
+        # 1. 生の非UTF-8バイト列POST
+        raw_invalid_res = self.client.post(
+            "/uranai/play",
+            data=b"name=\xff\xfe&birthday=2005-04-01",
+            content_type="application/x-www-form-urlencoded",
+        )
+        self.assertEqual(raw_invalid_res.status_code, 200)
+        raw_invalid_html = raw_invalid_res.get_data(as_text=True)
+        self.assertIn("入力不備で占えませんでした", raw_invalid_html)
+
+        # 2. Shift_JISバイト列がパーセントエンコードされたPOST (%82%A0 = 'あ' in Shift_JIS)
+        percent_sjis_res = self.client.post(
+            "/uranai/play",
+            data="name=%82%A0&birthday=2005-04-01",
+            content_type="application/x-www-form-urlencoded",
+        )
+        self.assertEqual(percent_sjis_res.status_code, 200)
+        self.assertIn("入力不備で占えませんでした", percent_sjis_res.get_data(as_text=True))
+
+        # 3. 単独サロゲート・置換文字・非文字が関数に直接渡された場合もクラッシュせず拒否される
+        for corrupted_name in ["\ud800太郎", "太郎\ufffd", "太郎\ufffe"]:
+            with self.subTest(corrupted_name=repr(corrupted_name)):
+                result = main.evaluate_uranai(
+                    name_raw=corrupted_name,
+                    birthday_raw="2005-04-01",
+                    today_int=20261116,
+                )
+                self.assertFalse(result["is_valid"])
+                self.assertEqual(result["rank"], 1)
+                self.assertEqual(result["name"], "不正な文字入力")
+
+        # 4. UTF-8範囲内の追加漢字面（U+20A64 '𠩤' 等）は正常に占えてそのまま表示される
+        supplementary_res = self.client.post(
+            "/uranai/play",
+            data={"name": "冨𠩤 樹", "birthday": "2005-04-01"},
+        )
+        self.assertEqual(supplementary_res.status_code, 200)
+        supplementary_html = supplementary_res.get_data(as_text=True)
+        self.assertIn("冨𠩤 樹", supplementary_html)
+        self.assertNotIn("入力不備で占えませんでした", supplementary_html)
+
+    def test_uranai_xss_escaping_and_invalid_birthday_no_echo(self):
+        """名前のスクリプト文字列はエスケープ表示され、不正な birthday 文字列はそのまま反射表示されないことを確認する。"""
+        xss_name_res = self.client.post(
+            "/uranai/play",
+            data={"name": '<script>alert("xss")</script>', "birthday": "2005-04-01"},
+        )
+        self.assertEqual(xss_name_res.status_code, 200)
+        xss_name_html = xss_name_res.get_data(as_text=True)
+        self.assertNotIn('<script>alert("xss")</script>', xss_name_html)
+        self.assertIn("&lt;script&gt;alert(&#34;xss&#34;)&lt;/script&gt;", xss_name_html)
+        self.assertIn("script-src 'self'", xss_name_res.headers.get("Content-Security-Policy", ""))
+
+        xss_birth_res = self.client.post(
+            "/uranai/play",
+            data={"name": "愛工太郎", "birthday": "<img src=x onerror=alert(1)>"},
+        )
+        self.assertEqual(xss_birth_res.status_code, 200)
+        xss_birth_html = xss_birth_res.get_data(as_text=True)
+        self.assertIn("入力不備で占えませんでした", xss_birth_html)
+        self.assertIn("不正な日付形式", xss_birth_html)
+        self.assertNotIn("onerror", xss_birth_html)
+
 
 if __name__ == "__main__":
     unittest.main()
