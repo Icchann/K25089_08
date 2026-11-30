@@ -345,3 +345,15 @@ body {
   color: var(--accent-primary);
   text-decoration: underline;
 }
+
+/* JavaScript無効環境での補助機能停止をカード内で明示する */
+.noscript_notice {
+  margin-bottom: 1.2rem;
+  padding: 0.75rem 0.95rem;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  background-color: #fffbeb;
+  border: 1px solid #f59e0b;
+  border-radius: 10px;
+  color: #92400e;
+}

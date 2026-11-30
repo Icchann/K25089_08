@@ -95,6 +95,21 @@ class JankenAppTestCase(unittest.TestCase):
         self.assertIn("<h2>後出しはダメです。</h2>", late_html)
         self.assertNotIn('style="color: red;"', late_html)
 
+    def test_noscript_messages_and_fallback_navigation(self):
+        """JS無効環境向けにトップ・入力・結果画面に noscript 案内と代替戻るリンクが含まれることを確認する。"""
+        index_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("<noscript>", index_html)
+        self.assertIn("JavaScriptが無効", index_html)
+
+        form_html = self.client.get("/janken").get_data(as_text=True)
+        self.assertIn("<noscript>", form_html)
+        self.assertIn("JavaScriptが無効になっています。", form_html)
+
+        play_html = self.client.post("/janken/play", data={"name": "太郎", "hand": "rock"}).get_data(as_text=True)
+        self.assertIn("<noscript>", play_html)
+        self.assertIn("JavaScriptが無効なため上の「戻る」ボタンは動作しません。", play_html)
+        self.assertIn('<a href="/janken">じゃんけん入力画面へ戻る</a>', play_html)
+
 
 if __name__ == "__main__":
     unittest.main()

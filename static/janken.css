@@ -109,3 +109,21 @@ figure figcaption {
 main h2 {
   text-align: center;
 }
+
+/* JavaScript無効環境での注意書きと代替ナビゲーションの視認性を確保する */
+.noscript_notice {
+  margin: 0.6rem 0;
+  padding: 0.45rem 0.7rem;
+  font-size: 0.6rem;
+  line-height: 1.5;
+  background-color: #fffbeb;
+  border: 1px solid #f59e0b;
+  border-radius: 0.35rem;
+  color: #92400e;
+  text-align: center;
+}
+
+.noscript_notice a {
+  color: #b45309;
+  font-weight: bold;
+}
