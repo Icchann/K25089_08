@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>じゃんけんゲーム</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='janken.css') }}">
+  <script src="{{ url_for('static', filename='form_guard.js') }}" defer></script>
 </head>
 <body>
   <main>
@@ -13,6 +14,7 @@
       <p class="noscript_notice">JavaScriptが無効になっています。じゃんけんの送信・プレイはそのまま行えますが、送信ボタンの連打防止などの補助機能は動作しません。</p>
     </noscript>
     <form action="/janken/play" method="POST">
+      <input type="hidden" name="submission_token" value="{{ submission_token }}">
       <p class="name_input">
         <label for="your_name">名前: </label>
         <input type="text" id="your_name" name="name">

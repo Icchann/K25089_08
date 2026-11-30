@@ -1,6 +1,7 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import main
@@ -11,6 +12,7 @@ class UranaiAppTestCase(unittest.TestCase):
 
     def setUp(self):
         main.app.config["TESTING"] = True
+        main._recent_submissions.clear()
         self.client = main.app.test_client()
 
     def test_handout_calculation_example(self):
@@ -116,6 +118,23 @@ class UranaiAppTestCase(unittest.TestCase):
         ).get_data(as_text=True)
         self.assertIn("<noscript>", play_html)
         self.assertIn("JavaScriptが無効になっています。", play_html)
+
+    def test_uranai_rapid_click_guard_and_idempotent_post(self):
+        """占い入力画面に連打防止スクリプトとトークンが含まれ、同一トークン連打時も一貫した結果が返ることを確認する。"""
+        form_html = self.client.get("/uranai").get_data(as_text=True)
+        self.assertIn("form_guard.js", form_html)
+        self.assertIn('name="submission_token"', form_html)
+
+        payload = {
+            "name": "愛工太郎",
+            "birthday": "2005-04-01",
+            "submission_token": "uranai-token-1",
+        }
+        with patch("main.evaluate_uranai", wraps=main.evaluate_uranai) as wrapped_eval:
+            first_html = self.client.post("/uranai/play", data=payload).get_data(as_text=True)
+            second_html = self.client.post("/uranai/play", data=payload).get_data(as_text=True)
+            self.assertEqual(wrapped_eval.call_count, 1)
+            self.assertEqual(first_html, second_html)
 
 
 if __name__ == "__main__":
