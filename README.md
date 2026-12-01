@@ -1,18 +1,50 @@
 # 第8回個人課題：じゃんけんアプリ＆占いアプリ
 
-## 1. 動作確認方法
-1. プロジェクトディレクトリで以下を実行してサーバーを起動します。
+## 1. 環境構築・動作確認方法（パッケージ未導入の環境向け）
+
+### 前提環境
+- **Python 3.10 以上**（外部パッケージとして `Flask` を使用します）
+  - バージョン確認コマンド：macOS / Linux は `python3 --version`、Windows は `py --version`（または `python --version`）
+
+### セットアップと起動手順
+
+1. ターミナル（Windows の場合は PowerShell）を開き、このプロジェクトのディレクトリ（`K25089_08`）へ移動します。
    ```bash
-   $ pyenv local 3.14.4
-   $ python main.py
+   cd K25089_08
    ```
-2. ブラウザで `http://localhost:8888/` にアクセスします。
-   - じゃんけんアプリ: `http://localhost:8888/janken`
-   - 占いアプリ: `http://localhost:8888/uranai`
-3. 単体テストを実行する場合は以下を実行します。
+   ※すでに `K25089_08` ディレクトリ内にいる場合はこの手順は不要です。
+
+2. 仮想環境（`.venv`）を作成して有効化し、必要なパッケージ（`Flask`）をインストールします。
+
+   **macOS / Linux の場合:**
    ```bash
-   $ python tests/test_janken.py -v
-   $ python tests/test_uranai.py -v
+   python3 -m venv .venv
+   source .venv/bin/activate
+   python -m pip install -r requirements.txt
+   ```
+
+   **Windows（PowerShell）の場合:**
+   ```powershell
+   py -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   python -m pip install -r requirements.txt
+   ```
+   ※2回目以降に起動する際はパッケージの再インストールは不要です。`source .venv/bin/activate`（Windows は `.\.venv\Scripts\Activate.ps1`）で仮想環境を有効化するだけで実行できます。
+
+3. 仮想環境が有効な状態で、以下を実行して Web サーバーを起動します（停止するときは `Ctrl + C`）。
+   ```bash
+   python main.py
+   ```
+
+4. ブラウザで以下の URL にアクセスして動作を確認します。
+   - トップページ: `http://127.0.0.1:8888/`（または `http://localhost:8888/`）
+   - じゃんけんアプリ: `http://127.0.0.1:8888/janken`
+   - 占いアプリ: `http://127.0.0.1:8888/uranai`
+
+5. 単体テストを実行する場合は、仮想環境を有効化した状態で以下を実行します。
+   ```bash
+   python tests/test_janken.py -v
+   python tests/test_uranai.py -v
    ```
 
 ## 2. 占いアプリのメッセージ一覧（5段階）
@@ -37,5 +69,5 @@
   - 生年月日は `YYYY-MM-DD` 形式の桁数と `datetime.strptime()` による実在日付検証を組み合わせ、未入力や不正日付（`2026-02-30` など）の場合に確実に結果 `1`・メッセージ「`入力不備で占えませんでした`」を返すとともに、不正な `birthday` 生文字列の画面反射（エコーバック）を抑止しました。
 - **アプリ別ユースケースに即したスクリプトインジェクション対策・連打防止・`<noscript>` 対応**:
   - じゃんけん・占いともに、入力された名前は原則そのまま残しつつ Jinja2 の HTML 自動エスケープと `Content-Security-Policy`（`script-src 'self'`）等のセキュリティヘッダによる多層防御でスクリプト実行を防止し、じゃんけんの `hand` パラメータ改ざんはホワイトリスト検証で無害化しました。
-  - 外部スクリプト `static/form_guard.js`（ブラウザバック復帰時のロック解除対応）とサーバー側の短時間同一トークン冪等キャッシュを組み合わせ、高速なボタンクリックによる二重送信やじゃんけん乱数の引き直しを防止しました。
-  - 全5画面に JavaScript 無効環境向けの `<noscript>` 案内文を追加し、`janken_play.html` には JS 無効時でも入力画面へ戻れる代替リンクを配置しました（全21件の単体テストで自動検証済み）。
+  - 外部スクリプト `static/form_guard.js`（カーソル位置を変えずに画面遷移・履歴バックした際もクリック判定を阻害しない非 `disabled` ロック制御、および復帰時の送信トークン再生成）とサーバー側の短時間同一トークン冪等キャッシュを組み合わせ、高速なボタンクリックによる二重送信やじゃんけん乱数の引き直しを防止しました。
+  - 全5画面に JavaScript 無効環境向けの `<noscript>` 案内文を追加し、`janken_play.html` の「戻る」ボタンは標準リンク（`/janken`）をベースにしつつ通常時は履歴バックで入力内容を保持する構成とすることで、スクリプト読込前や JS 無効環境でも即座に入力画面へ戻れるようにしました（全21件の単体テストで自動検証済み）。
