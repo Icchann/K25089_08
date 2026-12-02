@@ -24,10 +24,9 @@
 
 ## 4. 追加の堅牢化・アクセシビリティ設計（ユースケース別対応）
 1. **JavaScript無効環境への対応（`feature/noscript-support`）**
-   - トップ・入力・結果画面に `<noscript>` 案内を配置し、結果画面（`templates/janken_play.html`）の「戻る」ボタンは標準リンク（`<a href="/janken" id="history_back_btn" class="action_button">`）をベースにすることで JS 無効時や外部スクリプト読込前でも即座に入力画面へ戻れる構成とする。
-2. **高速クリック（二重送信・履歴連打）の防止とカーソル無移動時の応答性確保（`feature/prevent-rapid-click`, `fix/back-button-and-readme`）**
-   - 外部スクリプト `static/form_guard.js` において、ネイティブ `button.disabled = true` による同一カーソル位置遷移時のブラウザ側ヒットテスト抑制を避け、`dataset` フラグ＋`event.preventDefault()` と `aria-disabled` / `aria-busy` による視覚変化で二重送信を防止する（履歴バック復帰時は `pageshow` でロック解除・トークン再生成）。
-   - 結果画面の「戻る」操作は、直前が `/janken` の場合は `window.history.back()` で入力内容を保持して戻り、未遷移時は短時間タイマーでロック解除のうえ `/janken` へフォールバック遷移させることで、1クリック目の空振りによる永久ロックを防ぐ。
+   - トップ・入力・結果画面に `<noscript>` 案内を配置し、特に `window.history.back()` に依存する結果画面（`templates/janken_play.html`）には JS 無効時でも戻れる `/janken` への代替リンクを追加する。
+2. **高速クリック（二重送信・履歴連打）の防止（`feature/prevent-rapid-click`）**
+   - 外部スクリプト `static/form_guard.js` により送信開始時にボタンを `disabled` 化（ブラウザバック `pageshow` 復帰時はロック解除・トークン再生成）し、結果画面の「戻る」ボタンも外部JS化して1クリックのみ履歴バックさせる。
    - サーバー側でも `submission_token` と入力値の短時間（2秒間）冪等キャッシュを保持し、JS無効時の連打によって CPU の乱数が引き直される挙動を防止する。
 3. **ユースケースに基づくインジェクション対策（`feature/janken-security`）**
    - カジュアルゲームとしての利用体験を損なわないよう、入力された名前は記号等を含め原則そのまま残しつつ、Jinja2 自動 HTML エスケープと HTTP レスポンスヘッダ `Content-Security-Policy`（`script-src 'self'`）の多層防御によりスクリプト実行を遮断する。

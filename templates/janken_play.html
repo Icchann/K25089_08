@@ -45,9 +45,9 @@
     {% else %}
     <h2>{{ result_message }}</h2>
     {% endif %}
-    <a href="{{ url_for('janken') }}" id="history_back_btn" class="action_button">戻る</a>
+    <button type="button" id="history_back_btn">戻る</button>
     <noscript>
-      <p class="noscript_notice">JavaScriptが無効になっています。上の「戻る」ボタン（<a href="/janken">じゃんけん入力画面へ戻る</a>）はそのままご利用いただけますが、入力内容の保持や連打防止は動作しません。</p>
+      <p class="noscript_notice">JavaScriptが無効なため上の「戻る」ボタンは動作しません。<a href="/janken">じゃんけん入力画面へ戻る</a></p>
     </noscript>
   </main>
 </body>
