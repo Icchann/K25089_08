@@ -66,32 +66,13 @@ input[type="radio"]:checked + label {
   border: 5px red solid;
 }
 
-button,
-.action_button {
-  display: block;
-  width: 100%;
-  padding: 0.2rem 0.75rem;
+button {
   font: inherit;
-  line-height: 1.3;
-  text-align: center;
-  text-decoration: none;
-  color: #111111;
-  background-color: #efefef;
-  border: 1px solid #767676;
-  border-radius: 0.2rem;
-  cursor: pointer;
-  user-select: none;
+  width: 100%;
 }
 
-button:hover,
-.action_button:hover {
-  background-color: #e4e4e4;
-}
-
-/* 連打抑止中のボタン・リンクが処理中であることを視覚的に示す */
-button:disabled,
-button[aria-disabled="true"],
-.action_button[aria-disabled="true"] {
+/* 連打抑止で無効化されたボタンが処理中であることを視覚的に示す */
+button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }

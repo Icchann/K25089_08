@@ -108,12 +108,11 @@ class JankenAppTestCase(unittest.TestCase):
 
         play_html = self.client.post("/janken/play", data={"name": "太郎", "hand": "rock"}).get_data(as_text=True)
         self.assertIn("<noscript>", play_html)
-        self.assertIn("JavaScriptが無効になっています。", play_html)
-        self.assertIn('<a href="/janken" id="history_back_btn" class="action_button">戻る</a>', play_html)
+        self.assertIn("JavaScriptが無効なため上の「戻る」ボタンは動作しません。", play_html)
         self.assertIn('<a href="/janken">じゃんけん入力画面へ戻る</a>', play_html)
 
     def test_rapid_click_guard_assets_and_idempotent_submission(self):
-        """外部JSによる連打ガード配信・非disabledロック制御と、同一トークン短時間連打時にCPUの手が引き直されないことを確認する。"""
+        """外部JSによる連打ガード配信と、同一トークン短時間連打時にCPUの手が引き直されないことを確認する。"""
         form_html = self.client.get("/janken").get_data(as_text=True)
         self.assertIn("form_guard.js", form_html)
         self.assertIn('name="submission_token"', form_html)
@@ -122,10 +121,7 @@ class JankenAppTestCase(unittest.TestCase):
         self.assertEqual(js_res.status_code, 200)
         js_text = js_res.get_data(as_text=True)
         self.assertIn("attachFormSubmitGuard", js_text)
-        self.assertIn("attachHistoryBackGuard", js_text)
-        self.assertIn("resetHistoryBackState", js_text)
         self.assertIn("history_back_btn", js_text)
-        self.assertNotIn(".disabled = true", js_text)
         js_res.close()
 
         # 初回が勝ち(cpu=scissor)、2回目に乱数が呼ばれた場合は負け(cpu=paper)になるよう設定する
